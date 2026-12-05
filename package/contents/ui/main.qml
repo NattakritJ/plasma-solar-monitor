@@ -9,7 +9,23 @@ import "Model.js" as Model
 PlasmoidItem {
     id: root
     readonly property var cfg: Plasmoid.configuration
-    preferredRepresentation: fullRepresentation
+    // Use the shell's native compact icon and popup in either panel orientation.
+    // Desktop keeps the existing full-size widget.
+    readonly property bool inPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal ||
+                                    Plasmoid.formFactor === PlasmaCore.Types.Vertical
+    preferredRepresentation: inPanel ? compactRepresentation : fullRepresentation
+    Plasmoid.icon: "weather-clear"
+    hideOnWindowDeactivate: true
+    toolTipMainText: i18n("Solar Monitor")
+    toolTipTextFormat: Text.PlainText
+    toolTipSubText: !source.configured ? i18n("Configure Solar Monitor") :
+        source.configError ? i18n("Check connection and sources") :
+        i18n("%1 · Solar: %2", source.status, root.kw(source.live.solar)) +
+        "\n" + i18n("House load: %1", root.kw(source.live.load)) +
+        "\n" + (Model.numeric(source.live.grid) && source.live.grid < 0 ?
+            i18n("Grid export: %1", root.kw(Math.abs(source.live.grid))) :
+            i18n("Grid import: %1", root.kw(source.live.grid))) +
+        "\n" + i18n("Today: %1", root.energy(source.todayEnergy))
     Plasmoid.backgroundHints: PlasmaCore.Types.StandardBackground | PlasmaCore.Types.ConfigurableBackground
     property color solarColor: "#33bd78"
     property color loadColor: "#61a8fa"
