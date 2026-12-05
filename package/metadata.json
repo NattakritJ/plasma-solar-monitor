@@ -3,10 +3,10 @@
   "KPlugin": {
     "Id": "io.github.nattakritj.plasma-solar-monitor",
     "Name": "Solar Monitor",
-    "Description": "Live solar, house load and grid power from InfluxDB 3",
+    "Description": "Live inverter power, house load and grid power from InfluxDB 3",
     "Icon": "weather-clear",
     "Category": "System Information",
-    "Version": "0.1.1",
+    "Version": "0.2.0",
     "Website": "https://github.com/NattakritJ/plasma-solar-monitor",
     "Authors": [
       {

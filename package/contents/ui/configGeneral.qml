@@ -13,6 +13,9 @@ Kirigami.FormLayout {
     property alias cfg_energySources: energy.text
     property alias cfg_grafanaUrl: grafana.text
     property alias cfg_demoMode: demo.checked
+    property alias cfg_pollIntervalSeconds: pollInterval.value
+    property alias cfg_barMaxWatts: barMax.value
+    property alias cfg_inverterLabels: inverterLabels.text
 
     QQC.CheckBox {
         id: demo
@@ -42,9 +45,34 @@ Kirigami.FormLayout {
         wrapMode: Text.WordWrap
         Layout.preferredWidth: 380
     }
+    QQC.SpinBox {
+        id: pollInterval
+        Kirigami.FormData.label: i18n("Live interval (seconds):")
+        from: 1
+        to: 60
+        editable: true
+    }
+    QQC.Label {
+        text: i18n("1 second queries the latest recorded sample. Actual freshness depends on the collectors. Slow requests never overlap.")
+        wrapMode: Text.WordWrap
+        Layout.preferredWidth: 380
+    }
+    QQC.SpinBox {
+        id: barMax
+        Kirigami.FormData.label: i18n("Full bar (watts):")
+        from: 100
+        to: 100000
+        stepSize: 100
+        editable: true
+    }
+    QQC.TextField {
+        id: inverterLabels
+        Kirigami.FormData.label: i18n("Inverter labels:")
+        placeholderText: i18n("Automatic, or East;West;West 2")
+    }
     QQC.TextField {
         id: production
-        Kirigami.FormData.label: i18n("Solar sources:")
+        Kirigami.FormData.label: i18n("Inverter / solar sources:")
         enabled: !demo.checked
     }
     QQC.TextField {
@@ -63,8 +91,9 @@ Kirigami.FormLayout {
         enabled: !demo.checked
     }
     QQC.Label {
-        text: i18n("Use table:column pairs separated by semicolons. Power must be watts; grid positive = import, negative = export. Daily counters must be kWh. Do not mix aggregate and individual inverter measurements.")
+        text: i18n("Use one table:column pair per inverter, separated by semicolons. Each entry gets a bar and contributes once to Solar. Power must be watts; grid positive = import, negative = export. Daily counters must be kWh. Do not mix aggregate and individual inverter measurements.")
         wrapMode: Text.WordWrap
+        Layout.preferredWidth: 380
     }
     QQC.TextField {
         id: grafana

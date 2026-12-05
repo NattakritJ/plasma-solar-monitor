@@ -20,6 +20,43 @@ function quoteIdent(name){return '"'+name.replace(/"/g,'""')+'"';}
 
 function isoSql(ms){return "'"+new Date(ms).toISOString()+"'";}
 
+function clampInterval(seconds){return Math.min(60,Math.max(1,Math.round(Number(seconds)||10)));}
+
+function clampBarMax(watts){return Math.min(100000,Math.max(100,Math.round(Number(watts)||2250)));}
+
+function fraction(value,maximum){return numeric(value)?Math.max(0,Math.min(1,value/clampBarMax(maximum))):0;}
+
+function inverterName(table){
+    let known={east_microinverter_power:"East",east_microinverter:"East",west_microinverter_power:"West",west_microinverter:"West",west2_microinverter_power:"West 2",west_microinverter_2:"West 2",west_microinverter_2_power:"West 2"};
+    let normalized=String(table).toLowerCase().replace(/ /g,"_");
+    if(Object.prototype.hasOwnProperty.call(known,normalized))return known[normalized];
+    return String(table).replace(/_power$/i,"").replace(/_/g," ").replace(/\b[a-z]/g,x=>x.toUpperCase());
+}
+
+function inverterRows(sources,labels,values,times){
+    let custom=String(labels||"").split(";").map(x=>x.trim());
+    return sources.map((s,index)=>({
+        id:s.id,
+        name:custom[index]||inverterName(s.table),
+        value:numeric(values[s.id])?values[s.id]:null,
+        sampleTime:times[s.id]||0
+    }));
+}
+
+function migrateMapping(key,value){
+    let oldValues={
+        productionSources:"east_microinverter_power:power;west_microinverter_power:power",
+        loadSources:"235_floor_1:power;235_floor_2:power;236_floor_1:power",
+        energySources:"East Microinverter:today_production_sensor;West Microinverter:today_production_sensor;West Microinverter 2:today_production_sensor"
+    };
+    let newValues={
+        productionSources:"east_microinverter_power:power;west_microinverter_power:power;west2_microinverter_power:power",
+        loadSources:"load_235_floor_1:power;load_235_floor_2:power;load_236_floor_1:power",
+        energySources:"east_microinverter:today_production_sensor;west_microinverter:today_production_sensor;west_microinverter_2:today_production_sensor"
+    };
+    return Object.prototype.hasOwnProperty.call(oldValues,key)&&value===oldValues[key]?newValues[key]:value;
+}
+
 function requestSpec(endpoint,database,sql){
     let url=endpoint.trim().replace(/\/$/,"")+"/api/v3/query_sql";
     let getUrl=url+"?db="+encodeURIComponent(database.trim())+"&q="+encodeURIComponent(sql)+"&format=json";
@@ -44,18 +81,18 @@ function httpError(status,body,statusText,secret){
 
 function midnight(ms){let d=new Date(ms);d.setHours(0,0,0,0);return d.getTime();}
 
-function makeRange(hours,now){return {start:hours===0?midnight(now):now-hours*3600000,end:now};}
-
 function buildSql(sources,mode,start,end){
     if(!sources.length)throw Error("No sources configured");
-    let from=mode==="live"?"now() - INTERVAL '30 seconds'":isoSql(start);
+    if(mode!=="live"&&mode!=="energy")throw Error("Unsupported query mode");
+    let from=mode==="live"?"now() - INTERVAL '45 seconds'":isoSql(start);
     let to=mode==="live"?"now()":isoSql(end);
     return sources.map(s=>{
-        let col=quoteIdent(s.column),table=quoteIdent(s.table),filter=" WHERE time >= "+from+" AND time <= "+to+" AND "+col+" IS NOT NULL";
+        let col=quoteIdent(s.column),table=quoteIdent(s.table);
+        let filter=" WHERE time >= "+from+" AND time <= "+to+" AND "+col+" IS NOT NULL";
         let select="SELECT '"+s.id+"' AS \"source\", ";
-        if(mode==="history")return select+"DATE_BIN(INTERVAL '1 minute', time) AS sample_time, AVG("+col+") AS value FROM "+table+filter+" GROUP BY DATE_BIN(INTERVAL '1 minute', time)";
         if(mode==="energy")return select+"MAX(time) AS sample_time, MAX("+col+") AS value FROM "+table+filter;
-        return select+"MAX(time) AS sample_time, AVG("+col+") AS value FROM "+table+filter;
+        let selector="selector_last("+col+", time)";
+        return select+selector+"['time'] AS sample_time, "+selector+"['value'] AS value FROM "+table+filter;
     }).join(" UNION ALL ");
 }
 
@@ -93,13 +130,17 @@ function completeSum(values,sources){
     return sum;
 }
 
-function liveValues(rows,groups,now){
+function liveValues(rows,groups,now,labels){
     let values={},times={};
+    let known=groups.solar.concat(groups.load,groups.grid).map(s=>s.id);
     for(let row of rows){
         let time=timestamp(row.sample_time);
-        if(numeric(row.value)&&isFinite(time)&&time>=now-45000&&time<=now+10000){values[row.source]=row.value;times[row.source]=time;}
+        if(known.indexOf(row.source)!==-1&&numeric(row.value)&&isFinite(time)&&time>=now-45000&&time<=now+10000&&(!times[row.source]||time>=times[row.source])){
+            values[row.source]=row.value;
+            times[row.source]=time;
+        }
     }
-    return {solar:completeSum(values,groups.solar),load:completeSum(values,groups.load),grid:completeSum(values,groups.grid),sampleTime:Object.keys(times).length?Math.min.apply(null,Object.values(times)):0};
+    return {solar:completeSum(values,groups.solar),load:completeSum(values,groups.load),grid:completeSum(values,groups.grid),inverters:inverterRows(groups.solar,labels,values,times),sampleTime:Object.keys(times).length?Math.min.apply(null,Object.values(times)):0};
 }
 
 function energyValue(rows,sources,start,end){
@@ -111,33 +152,21 @@ function energyValue(rows,sources,start,end){
     return completeSum(values,sources);
 }
 
-function historyValues(rows,groups,range){
-    let buckets={};
-    for(let row of rows){
-        let t=timestamp(row.sample_time);
-        if(!numeric(row.value)||!isFinite(t))continue;
-        let minute=Math.floor(t/60000)*60000;
-        if(minute<Math.floor(range.start/60000)*60000||minute>range.end)continue;
-        if(!buckets[minute])buckets[minute]={};
-        buckets[minute][row.source]=row.value;
+function demoPoint(t,sources,labels,maxWatts){
+    let d=new Date(t),h=d.getHours()+d.getMinutes()/60+d.getSeconds()/3600;
+    let solarFactor=Math.max(0,Math.sin((h-6)/12*Math.PI));
+    let values={},times={};
+    for(let i=0;i<sources.length;i++){
+        values[sources[i].id]=Math.round(clampBarMax(maxWatts)*solarFactor*(0.64+0.15*Math.sin(h*4+i*1.8)));
+        times[sources[i].id]=t;
     }
-    let points=[];
-    for(let t=Math.floor(range.start/60000)*60000;t<=range.end;t+=60000){
-        let v=buckets[t]||{};
-        points.push({time:Math.max(t,range.start),solar:completeSum(v,groups.solar),load:completeSum(v,groups.load),grid:completeSum(v,groups.grid)});
-    }
-    return points;
+    let solar=completeSum(values,sources)||0;
+    let load=Math.max(0,850+340*Math.sin(h*2.8)+200*Math.cos(h*5)+solar*0.78);
+    return {solar:solar,load:load,grid:load-solar,inverters:inverterRows(sources,labels,values,times),sampleTime:t};
 }
 
-function demoPoint(t){
-    let d=new Date(t),h=d.getHours()+d.getMinutes()/60;
-    let solar=Math.max(0,Math.sin((h-6)/12*Math.PI))*5500*(0.82+0.16*Math.sin(h*9));
-    let load=850+340*Math.sin(h*2.8)+200*Math.cos(h*5)+solar*0.78;
-    return {time:t,solar:Math.max(0,solar),load:Math.max(0,load),grid:Math.max(0,load)-Math.max(0,solar)};
-}
-
-function demoHistory(range){
-    let rows=[];
-    for(let t=Math.floor(range.start/60000)*60000;t<=range.end;t+=60000)rows.push(demoPoint(Math.max(t,range.start)));
-    return rows;
+function demoEnergy(now,sources,maximum){
+    let sum=0,start=midnight(now);
+    for(let t=start;t<now;t+=60000)sum+=demoPoint(t,sources,"",maximum).solar*Math.min(60000,now-t)/3600000000;
+    return sum;
 }

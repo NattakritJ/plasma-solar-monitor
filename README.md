@@ -1,15 +1,15 @@
 # Plasma Solar Monitor
 
-A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.1.1 is an initial implementation; validate on the target Plasma session before relying on the readings.
+A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.2.0 replaces the history chart with inverter bars; validate on the target Plasma session before relying on the readings.
 
 ## Features
 
 - Solar AC production, directly measured house load, and signed grid power (positive import, negative export).
-- 1-minute history, Today / Last 6 hours / Last 24 hours; hover to inspect values.
+- Current AC power per inverter, color-coded horizontal meters with a common configurable full-scale rating.
 - Today's production from daily inverter counters.
-- 10-second live polling (average of the last 30 seconds), 60-second history and energy polling, bounded requests; stale / partial / offline states.
+- Configurable 1–60 second live polling (default 10 s). Latest non-null samples within 45 seconds; daily energy polls every 60 s. One live request at a time, 20 s timeout, and a minimum 5 s retry delay after live errors.
 - Configurable source mappings and Grafana link; explicit demo mode for offline UI testing.
-- A missing constituent sensor is unknown, not zero: partial sums are not shown and missing graph buckets break the line.
+- A missing constituent sensor is unknown, not zero: partial sums are not shown; available individual meters remain visible.
 
 ## Install (Plasma 6)
 
@@ -36,26 +36,27 @@ kpackagetool6 --type Plasma/Applet --remove io.github.nattakritj.plasma-solar-mo
 
 ## Configuration
 
-Set the server base URL (HTTP or HTTPS, optional port, no API path), database, and optional bearer token in the widget settings. No host or credential is committed. This app uses `GET /api/v3/query_sql` with URL-encoded parameters and `format: json` (POST JSON for unusually long queries) and sends a maximum of three concurrent read queries. Use a narrowly scoped read-only token if supported by your InfluxDB version or a restricted read-only gateway. Plasma stores the token in its local configuration in plaintext, not KWallet. HTTPS is strongly recommended; only use HTTP on a trusted network. Do not expose the database to the public internet.
+Set the server base URL (HTTP or HTTPS, optional port, no API path), database, and optional bearer token in the widget settings. No host or credential is committed. This app uses `GET /api/v3/query_sql` with URL-encoded parameters and `format: json` (POST JSON for unusually long queries) and sends a maximum of two concurrent read queries. Use a narrowly scoped read-only token if supported by your InfluxDB version or a restricted read-only gateway. Plasma stores the token in its local configuration in plaintext, not KWallet. HTTPS is strongly recommended; only use HTTP on a trusted network. Do not expose the database to the public internet.
 
-Each mapping is a semicolon-separated list of `table:column` pairs; identifiers are quoted and validated. Power is W; daily production counters are kWh. Grid must be signed (import positive). Today uses the desktop's local calendar timezone.
+Each mapping is a semicolon-separated list of `table:column` pairs; identifiers are quoted and validated. Each solar mapping produces exactly one bar and contributes to the total once. Power is W; daily production counters are kWh. Grid must be signed (import positive). Today uses the desktop's local calendar timezone.
 
-Default mappings are based on the [existing solar Grafana dashboard](https://github.com/NattakritJ/solar-grafana/blob/master/solar-pv-monitor.json):
+Defaults match the live InfluxDB schema confirmed on 2026-12-05:
 
-| Series | Mapping |
+| Setting | Default |
 | --- | --- |
-| Solar | `east_microinverter_power:power;west_microinverter_power:power` |
-| House load | `235_floor_1:power;235_floor_2:power;236_floor_1:power` |
+| Solar | `east_microinverter_power:power;west_microinverter_power:power;west2_microinverter_power:power` |
+| House load | `load_235_floor_1:power;load_235_floor_2:power;load_236_floor_1:power` |
 | Grid | `grid:power` |
-| Daily kWh | `East Microinverter:today_production_sensor;West Microinverter:today_production_sensor;West Microinverter 2:today_production_sensor` |
+| Daily kWh | `east_microinverter:today_production_sensor;west_microinverter:today_production_sensor;west_microinverter_2:today_production_sensor` |
+| Live interval | 10 seconds (range 1–60) |
+| Full bar | 2250 W (range 100–100000) |
+| Inverter labels | Automatic from table names; optional semicolon-separated overrides |
 
-**Three-inverter validation:** The old Grafana Power Profile uses two AC aggregate tables, whereas its daily energy query includes three raw inverter tables. We cannot establish from the dashboard alone whether the west AC aggregate includes both west inverters. Confirm on the real database. If it does not, use three independent AC sources instead. A possible raw mapping, only after validating the columns, units, sign and AC measurement semantics, is:
+The bar scale is fixed at the configured full-bar wattage, not the largest current reading. Over-range values still show their actual watts. Missing or old samples show an em dash, not zero. A stale request retains the previous readings with a stale indicator.
 
-```
-East Microinverter:power_sensor;West Microinverter:power_sensor;West Microinverter 2:power_sensor
-```
+Version 0.2.0 migrates the exact original v0.1 default source strings once; explicitly customized mappings are preserved. Users who intentionally use the old schema can restore their mappings in Settings after migration. For other systems, configure one independent AC source per inverter. Do not combine an aggregate and its constituents.
 
-Never combine a summed aggregate with one of its already-included constituents. For missing nighttime telemetry, the widget intentionally displays gaps instead of assuming zero. The daily counter metric requires all configured energy sources to return a value; blank energy mapping disables the metric. Daily counters are aggregated by max within the local day, not estimated from DC power.
+At a 1 s interval, one live SQL request reads the newest sample for each configured power source using InfluxDB's `selector_last` function; there is no historical chart query. If collectors write every 10 seconds, faster polling does not create new readings. Power sources can have different sample times; totals are sums of their latest available values, not synchronized snapshots. Daily counters are aggregated by max within the local day, not estimated from DC power. Blank energy mapping disables the metric.
 
 ## Validation
 
@@ -68,9 +69,9 @@ On the target machine, check the following manually:
 - [ ] Demo mode renders and resizes correctly in Plasma 6, including the configured fractional display scale.
 - [ ] Real server responds to SQL API with a restricted credential.
 - [ ] Match solar, load and grid with Grafana over the same time window; verify the third inverter is included exactly once.
-- [ ] Confirm W/kW conversion, daily kWh, time zone, negative grid export, and data gaps.
+- [ ] Confirm W/kW conversion, daily kWh, time zone, negative grid export, zero and missing readings.
 - [ ] Disconnect the network: cached values are marked stale, and reconnect restores live readings.
-- [ ] Open Grafana and check Today/6h/24h and hover.
+- [ ] Verify the three fixed-scale bars, custom labels, 1 s / 10 s refresh, and Grafana shortcut.
 - [ ] Observe plasmashell CPU/RAM usage and rendering on the desktop.
 
 Development: `plasmawindowed io.github.nattakritj.plasma-solar-monitor` (if installed) launches a standalone preview. The QML runtime and live database are not verified by the JavaScript unit tests.
@@ -79,7 +80,7 @@ Reference: [KDE Plasma widget docs](https://develop.kde.org/docs/plasma/widget/s
 
 ## Troubleshooting HTTP errors
 
-Version 0.1.1 displays the server's error message and logs changed errors in the Plasma journal (configured token redacted). Check locally with:
+The widget displays the server's error message and logs changed errors in the Plasma journal (configured token redacted). Check locally with:
 
 ```sh
 journalctl --user -b --no-pager | grep -F '[Solar Monitor]' | tail -20
