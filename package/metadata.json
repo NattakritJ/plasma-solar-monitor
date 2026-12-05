@@ -1,0 +1,18 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "io.github.nattakritj.plasma-solar-monitor",
+    "Name": "Solar Monitor",
+    "Description": "Live solar, house load and grid power from InfluxDB 3",
+    "Icon": "weather-clear",
+    "Category": "System Information",
+    "Version": "0.1.0",
+    "Website": "https://github.com/NattakritJ/plasma-solar-monitor",
+    "Authors": [
+      {
+        "Name": "NattakritJ"
+      }
+    ]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="endpoint" type="String"><default></default></entry>
+    <entry name="database" type="String"><default>solar</default></entry>
+    <entry name="token" type="String"><default></default></entry>
+    <entry name="productionSources" type="String"><default>east_microinverter_power:power;west_microinverter_power:power</default></entry>
+    <entry name="loadSources" type="String"><default>235_floor_1:power;235_floor_2:power;236_floor_1:power</default></entry>
+    <entry name="gridSources" type="String"><default>grid:power</default></entry>
+    <entry name="energySources" type="String"><default>East Microinverter:today_production_sensor;West Microinverter:today_production_sensor;West Microinverter 2:today_production_sensor</default></entry>
+    <entry name="grafanaUrl" type="String"><default></default></entry>
+    <entry name="demoMode" type="Bool"><default>false</default></entry>
+    <entry name="historyHours" type="Int"><default>0</default></entry>
+  </group>
+</kcfg>
