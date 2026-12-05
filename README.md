@@ -1,12 +1,12 @@
 # Plasma Solar Monitor
 
-A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.2.1 supports both desktop and panel placement; validate on the target Plasma session before relying on the readings.
+A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.2.2 adds on-demand panel polling; validate on the target Plasma session before relying on the readings.
 
 ## Features
 
 - Solar AC production, directly measured house load, and signed grid power (positive import, negative export).
 - Current AC power per inverter, color-coded horizontal meters with a common configurable full-scale rating.
-- Desktop full view and native sun icon in horizontal or vertical panels. Click the icon for the full popup; click outside to close it. Hover for a compact power summary.
+- Desktop full view and native sun icon in horizontal or vertical panels. Click the icon for the full popup; click outside to close it. Hover for a paused status or last update time; polling is active only while the panel popup is open.
 - Today's production from daily inverter counters.
 - Configurable 1–60 second live polling (default 10 s). Latest non-null samples within 45 seconds; daily energy polls every 60 s. One live request at a time, 20 s timeout, and a minimum 5 s retry delay after live errors.
 - Configurable source mappings and Grafana link; explicit demo mode for offline UI testing.
@@ -22,11 +22,11 @@ kpackagetool6 --type Plasma/Applet --install package
 
 Right-click desktop → Enter Edit Mode → Add Widgets → Solar Monitor. Right-click the widget → Configure Solar Monitor. Enable Demo mode to check layout before connecting to InfluxDB.
 
-### Panel mode (v0.2.1)
+### Panel mode
 
-Enter Edit Mode on the panel, then choose Add Widgets and place Solar Monitor in the panel. It uses Plasma's built-in compact representation (the `weather-clear` sun icon) and native popup. Click to open the same inverter meters, click again or outside to close; hover for a status and power summary. On the desktop it remains a full-size widget. Try dragging your existing widget from desktop to panel in edit mode to keep its configuration; if that is not supported by your Plasma layout, add it to the panel and configure the new instance before removing the desktop copy. Avoid leaving duplicate instances if you only need one: each has its own polling client.
+Enter Edit Mode on the panel, then choose Add Widgets and place Solar Monitor in the panel. It uses Plasma's built-in compact representation (the `weather-clear` sun icon) and native popup. Click to open the same inverter meters, click again or outside to close; hover to see whether the widget is paused and when it was last updated. On the desktop it remains a full-size widget. Try dragging your existing widget from desktop to panel in edit mode to keep its configuration; if that is not supported by your Plasma layout, add it to the panel and configure the new instance before removing the desktop copy. Avoid leaving duplicate instances if you only need one: each has its own polling client.
 
-Polling continues at the configured interval while the popup is closed, so the tooltip and popup are already populated. The popup shares the existing client; opening it does not create an extra polling loop.
+**On-demand polling (v0.2.2):** The panel icon does not poll while the popup is closed (including after Plasma dismisses it on focus loss). All repeating timers stop, outstanding client-side HTTP requests are aborted, and delayed responses are ignored. Opening immediately refreshes live power and today's energy, then resumes the configured live interval and 60-second energy interval. Cached readings are marked refreshing until new results arrive; the closed tooltip shows the last update timestamp, not live values. Hovering alone never starts polling. Settings changed while closed are applied when the popup is next opened. A desktop instance remains active at its configured interval. Aborting an HTTP request cannot guarantee that InfluxDB stops a query already executing on the server.
 
 For upgrades:
 
@@ -79,7 +79,7 @@ On the target machine, check the following manually:
 - [ ] Confirm W/kW conversion, daily kWh, time zone, negative grid export, zero and missing readings.
 - [ ] Disconnect the network: cached values are marked stale, and reconnect restores live readings.
 - [ ] Verify the three fixed-scale bars, custom labels, 1 s / 10 s refresh, and Grafana shortcut.
-- [ ] Add to horizontal and vertical panels: check icon size, click-to-open, outside-click dismissal, hover tooltip, and continuing updates. Check desktop full view still works.
+- [ ] Add to horizontal and vertical panels: check icon size, click-to-open, outside-click dismissal, paused hover tooltip, immediate update on reopen, and no requests while closed. Close during a request, reopen quickly, and check that desktop full view still works.
 - [ ] Observe plasmashell CPU/RAM usage and rendering on the desktop.
 
 Development: `plasmawindowed io.github.nattakritj.plasma-solar-monitor` (if installed) launches a standalone preview. The QML runtime and live database are not verified by the JavaScript unit tests.

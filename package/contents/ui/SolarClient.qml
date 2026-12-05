@@ -16,6 +16,12 @@ Item {
     property int pollIntervalSeconds: 10
     readonly property int intervalMs: Model.clampInterval(pollIntervalSeconds) * 1000
     property bool demoMode: false
+    // The owner enables polling only while its full view is in use.
+    property bool pollingEnabled: true
+    property bool needsReset: true
+    property bool awaitingLive: false
+    property bool awaitingEnergy: false
+    readonly property bool canPoll: ready && pollingEnabled && configured && !configError && !needsReset
 
     property var live: ({solar: null, load: null, grid: null, inverters: [], sampleTime: 0})
     property var todayEnergy: null
@@ -32,12 +38,14 @@ Item {
     property var groups: ({solar: [], load: [], grid: [], energy: []})
     property bool ready: false
     readonly property bool stale: !demoMode && lastLive > 0 &&
-        (liveError !== "" || clock - lastLive > Math.max(45000, intervalMs * 2 + 20000) ||
+        (!pollingEnabled || awaitingLive || liveError !== "" || clock - lastLive > Math.max(45000, intervalMs * 2 + 20000) ||
          (live.sampleTime > 0 && clock - live.sampleTime > 45000 + intervalMs))
     readonly property bool energyStale: !demoMode && lastEnergy > 0 &&
-        (energyError !== "" || clock - lastEnergy > 150000)
-    readonly property string status: demoMode ? "DEMO" :
-        !configured ? "SETUP" : configError ? "CONFIG ERROR" :
+        (!pollingEnabled || awaitingEnergy || energyError !== "" || clock - lastEnergy > 150000)
+    readonly property string status: !configured ? "SETUP" :
+        !pollingEnabled ? "PAUSED" : configError ? "CONFIG ERROR" :
+        demoMode ? "DEMO" :
+        awaitingLive ? (lastLive ? "REFRESHING" : "CONNECTING") :
         stale ? "STALE" : liveError ? "OFFLINE" : !lastLive ? "CONNECTING" :
         (live.solar === null || live.load === null || live.grid === null) ? "PARTIAL" : "LIVE"
 
@@ -57,10 +65,44 @@ Item {
         lastLive = 0
         lastEnergy = 0
         nextLiveAttempt = 0
+        awaitingLive = false
+        awaitingEnergy = false
         liveError = ""
         energyError = ""
     }
-    function scheduleReset() { if (ready) resetTimer.restart() }
+    function scheduleReset() {
+        needsReset = true
+        if (!ready) return
+        // Invalidate requests for a previous endpoint or mapping immediately.
+        cancelAll()
+        if (pollingEnabled) resetTimer.restart()
+        else resetTimer.stop()
+    }
+    function resumePolling() {
+        if (!canPoll) return
+        clock = Date.now()
+        nextLiveAttempt = 0
+        liveError = ""
+        energyError = ""
+        awaitingLive = true
+        awaitingEnergy = true
+        refreshLive()
+        refreshEnergy()
+    }
+    function handlePollingChange() {
+        if (!ready) return
+        if (!pollingEnabled) {
+            resetTimer.stop()
+            cancelAll()
+            return
+        }
+        // Reopening never waits for the configured polling interval.
+        if (needsReset) {
+            resetTimer.stop()
+            reset()
+        } else resumePolling()
+    }
+    onPollingEnabledChanged: handlePollingChange()
     onEndpointChanged: scheduleReset()
     onDatabaseChanged: scheduleReset()
     onTokenChanged: scheduleReset()
@@ -72,14 +114,16 @@ Item {
     onDemoModeChanged: scheduleReset()
     onBarMaxWattsChanged: { if (demoMode) scheduleReset() }
     onIntervalMsChanged: {
-        if (!ready) return
+        if (!canPoll) return
         nextLiveAttempt = 0
         if (!resetTimer.running) refreshLive()
     }
     function reset() {
+        if (!ready || !pollingEnabled) return
         cancelAll()
         clear()
         configError = ""
+        needsReset = false
         if (!configured) return
         if (!demoMode &&
             (!/^https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?\/?$/.test(endpoint.trim()) || !database.trim())) {
@@ -95,25 +139,28 @@ Item {
                      inverters: Model.inverterRows(groups.solar, inverterLabels, {}, {}),
                      sampleTime: 0})
         } catch (e) { configError = String(e.message); return }
-        refreshLive()
-        refreshEnergy()
+        resumePolling()
     }
     function setError(kind, message) {
         let previous = kind === "live" ? liveError : energyError
         if (message && message !== previous)
             console.warn("[Solar Monitor] " + kind + ": " + message)
         if (kind === "live") {
+            awaitingLive = false
             liveError = message
             nextLiveAttempt = message ? Date.now() + Math.max(5000, intervalMs) : 0
-        } else energyError = message
+        } else {
+            awaitingEnergy = false
+            energyError = message
+        }
     }
     function query(kind, sql, callback) {
-        if (pending[kind]) return
+        if (!canPoll || pending[kind]) return
         let xhr = new XMLHttpRequest()
         let item = {xhr: xhr, deadline: Date.now() + 20000}
         pending[kind] = item
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE || pending[kind] !== item) return
+            if (!canPoll || xhr.readyState !== XMLHttpRequest.DONE || pending[kind] !== item) return
             delete pending[kind]
             if (xhr.status < 200 || xhr.status >= 300) {
                 setError(kind, Model.httpError(xhr.status, xhr.responseText, xhr.statusText, token.trim()))
@@ -141,6 +188,7 @@ Item {
         }
     }
     function expire() {
+        if (!canPoll) return
         clock = Date.now()
         for (let kind of Object.keys(pending)) {
             if (clock > pending[kind].deadline) {
@@ -150,12 +198,13 @@ Item {
         }
     }
     function refreshLive() {
+        if (!canPoll || resetTimer.running || pending.live || !groups.solar.length) return
         clock = Date.now()
-        if (!configured || configError || resetTimer.running || pending.live ||
-                clock < nextLiveAttempt || !groups.solar.length) return
+        if (clock < nextLiveAttempt) return
         if (demoMode) {
             live = Model.demoPoint(clock, groups.solar, inverterLabels, barMaxWatts)
             lastLive = clock
+            awaitingLive = false
             return
         }
         let sources = groups.solar.concat(groups.load, groups.grid)
@@ -169,7 +218,7 @@ Item {
         return d.getFullYear()*10000 + (d.getMonth()+1)*100 + d.getDate()
     }
     function refreshEnergy() {
-        if (!configured || configError || resetTimer.running || !groups.solar.length) return
+        if (!canPoll || resetTimer.running || !groups.solar.length) return
         let now = Date.now()
         let start = Model.midnight(now)
         let key = dayKey(now)
@@ -182,9 +231,13 @@ Item {
         if (demoMode) {
             todayEnergy = Model.demoEnergy(now, groups.solar, barMaxWatts)
             lastEnergy = now
+            awaitingEnergy = false
             return
         }
-        if (!groups.energy.length) return
+        if (!groups.energy.length) {
+            awaitingEnergy = false
+            return
+        }
         query("energy", Model.buildSql(groups.energy, "energy", start, now), function(rows) {
             if (dayKey(Date.now()) !== key) return
             todayEnergy = Model.energyValue(rows, groups.energy, start, now)
@@ -192,6 +245,7 @@ Item {
         })
     }
     function refreshAll() {
+        if (!canPoll) return
         expire()
         nextLiveAttempt = 0
         refreshLive()
@@ -201,13 +255,13 @@ Item {
     Timer {
         interval: client.intervalMs
         repeat: true
-        running: client.ready && client.configured && !client.configError
+        running: client.canPoll
         onTriggered: client.refreshLive()
     }
     Timer {
         interval: 1000
         repeat: true
-        running: client.ready && client.configured && !client.demoMode && !client.configError
+        running: client.canPoll && !client.demoMode
         onTriggered: {
             client.expire()
             if (client.energyDay !== client.dayKey(client.clock)) client.refreshEnergy()
@@ -216,7 +270,7 @@ Item {
     Timer {
         interval: 60000
         repeat: true
-        running: client.ready && client.configured && !client.configError
+        running: client.canPoll
         onTriggered: client.refreshEnergy()
     }
     Component.onCompleted: { ready = true; scheduleReset() }

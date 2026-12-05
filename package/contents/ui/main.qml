@@ -19,6 +19,10 @@ PlasmoidItem {
     toolTipMainText: i18n("Solar Monitor")
     toolTipTextFormat: Text.PlainText
     toolTipSubText: !source.configured ? i18n("Configure Solar Monitor") :
+        root.inPanel && !root.expanded ?
+            (source.lastLive && !source.needsReset ?
+                i18n("Paused · last updated %1. Click to refresh.", Qt.formatDateTime(new Date(source.lastLive), "dd/MM HH:mm:ss")) :
+                i18n("Paused · click to refresh")) :
         source.configError ? i18n("Check connection and sources") :
         i18n("%1 · Solar: %2", source.status, root.kw(source.live.solar)) +
         "\n" + i18n("House load: %1", root.kw(source.live.load)) +
@@ -56,6 +60,8 @@ PlasmoidItem {
 
     SolarClient {
         id: source
+        // Plasma closes expanded on popup deactivation; do not track child focus.
+        pollingEnabled: !root.inPanel || root.expanded
         endpoint: root.cfg.endpoint
         database: root.cfg.database
         token: root.cfg.token
@@ -216,6 +222,7 @@ PlasmoidItem {
             text: !source.configured ? i18n("Right-click → Configure Solar Monitor") :
                 source.configError ? source.configError :
                 source.demoMode ? i18n("Simulated data — not connected") :
+                source.awaitingLive ? i18n("Refreshing…") :
                 source.liveError ? i18n("Live: %1", source.liveError) :
                 source.energyError ? i18n("Energy: %1", source.energyError) :
                 source.stale ? i18n("Cached readings are stale") :
