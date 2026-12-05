@@ -1,6 +1,6 @@
 # Plasma Solar Monitor
 
-A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.1.0 is an initial implementation; validate on the target Plasma session before relying on the readings.
+A lightweight KDE Plasma 6 widget for InfluxDB 3 solar power monitoring. Native QML, no web engine, daemon, or extra collector. Version 0.1.1 is an initial implementation; validate on the target Plasma session before relying on the readings.
 
 ## Features
 
@@ -36,7 +36,7 @@ kpackagetool6 --type Plasma/Applet --remove io.github.nattakritj.plasma-solar-mo
 
 ## Configuration
 
-Set the server base URL (HTTP or HTTPS, optional port, no API path), database, and optional bearer token in the widget settings. No host or credential is committed. This app uses `POST /api/v3/query_sql` with `format: json` and sends a maximum of three concurrent read queries. Use a narrowly scoped read-only token if supported by your InfluxDB version or a restricted read-only gateway. Plasma stores the token in its local configuration in plaintext, not KWallet. HTTPS is strongly recommended; only use HTTP on a trusted network. Do not expose the database to the public internet.
+Set the server base URL (HTTP or HTTPS, optional port, no API path), database, and optional bearer token in the widget settings. No host or credential is committed. This app uses `GET /api/v3/query_sql` with URL-encoded parameters and `format: json` (POST JSON for unusually long queries) and sends a maximum of three concurrent read queries. Use a narrowly scoped read-only token if supported by your InfluxDB version or a restricted read-only gateway. Plasma stores the token in its local configuration in plaintext, not KWallet. HTTPS is strongly recommended; only use HTTP on a trusted network. Do not expose the database to the public internet.
 
 Each mapping is a semicolon-separated list of `table:column` pairs; identifiers are quoted and validated. Power is W; daily production counters are kWh. Grid must be signed (import positive). Today uses the desktop's local calendar timezone.
 
@@ -76,3 +76,13 @@ On the target machine, check the following manually:
 Development: `plasmawindowed io.github.nattakritj.plasma-solar-monitor` (if installed) launches a standalone preview. The QML runtime and live database are not verified by the JavaScript unit tests.
 
 Reference: [KDE Plasma widget docs](https://develop.kde.org/docs/plasma/widget/setup/) and [InfluxDB 3 SQL HTTP API](https://docs.influxdata.com/influxdb3/core/query-data/execute-queries/influxdb-v3-api/).
+
+## Troubleshooting HTTP errors
+
+Version 0.1.1 displays the server's error message and logs changed errors in the Plasma journal (configured token redacted). Check locally with:
+
+```sh
+journalctl --user -b --no-pager | grep -F '[Solar Monitor]' | tail -20
+```
+
+A 400 may indicate a malformed request or a SQL/schema error; the error text is needed to distinguish them. Never paste your token in a public issue.

@@ -104,6 +104,9 @@ Item {
         refreshEnergy()
     }
     function setError(kind, message) {
+        let previous = kind === "live" ? liveError : kind === "history" ? historyError : energyError
+        if (message && message !== previous)
+            console.warn("[Solar Monitor] " + kind + ": " + message)
         if (kind === "live") liveError = message
         else if (kind === "history") historyError = message
         else energyError = message
@@ -117,7 +120,7 @@ Item {
             if (xhr.readyState !== XMLHttpRequest.DONE || pending[kind] !== item) return
             delete pending[kind]
             if (xhr.status < 200 || xhr.status >= 300) {
-                setError(kind, xhr.status ? "HTTP " + xhr.status : "Connection failed")
+                setError(kind, Model.httpError(xhr.status, xhr.responseText, xhr.statusText, token.trim()))
                 return
             }
             try {
@@ -127,11 +130,16 @@ Item {
             } catch (e) { setError(kind, "Invalid query response") }
         }
         try {
-            xhr.open("POST", endpoint.trim().replace(/\/$/, "") + "/api/v3/query_sql")
-            xhr.setRequestHeader("Content-Type", "application/json")
+            let spec = Model.requestSpec(endpoint, database, sql)
+            xhr.open(spec.method, spec.url)
             xhr.setRequestHeader("Accept", "application/json")
             if (token.trim()) xhr.setRequestHeader("Authorization", "Bearer " + token.trim())
-            xhr.send(JSON.stringify({db: database.trim(), q: sql, format: "json"}))
+            if (spec.method === "POST") {
+                xhr.setRequestHeader("Content-Type", "application/json")
+                xhr.send(spec.body)
+            } else {
+                xhr.send()
+            }
         } catch (e) {
             abortKind(kind)
             setError(kind, "Request failed")

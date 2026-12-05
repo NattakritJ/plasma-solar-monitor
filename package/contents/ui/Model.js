@@ -18,7 +18,29 @@ function mapping(text,kind,optional){
 
 function quoteIdent(name){return '"'+name.replace(/"/g,'""')+'"';}
 
-function isoSql(ms){return "TIMESTAMP '"+new Date(ms).toISOString().replace("T"," ").replace("Z","")+"'";}
+function isoSql(ms){return "'"+new Date(ms).toISOString()+"'";}
+
+function requestSpec(endpoint,database,sql){
+    let url=endpoint.trim().replace(/\/$/,"")+"/api/v3/query_sql";
+    let getUrl=url+"?db="+encodeURIComponent(database.trim())+"&q="+encodeURIComponent(sql)+"&format=json";
+    if(getUrl.length<=7000)return {method:"GET",url:getUrl,body:null};
+    return {method:"POST",url:url,body:JSON.stringify({db:database.trim(),q:sql,format:"json"})};
+}
+
+function httpError(status,body,statusText,secret){
+    let message=String(body||"");
+    try{
+        let parsed=JSON.parse(message);
+        let detail=parsed.error||parsed.message||parsed.detail;
+        if(typeof detail==="string")message=detail;
+        else if(detail)message=JSON.stringify(detail);
+    }catch(e){}
+    if(!message)message=String(statusText||"");
+    if(secret)message=message.split(secret).join("[redacted]");
+    message=message.replace(/[\x00-\x1f\x7f]+/g," ").replace(/\s+/g," ").trim().slice(0,500);
+    let prefix=status?"HTTP "+status:"Connection failed";
+    return prefix+(message?": "+message:"");
+}
 
 function midnight(ms){let d=new Date(ms);d.setHours(0,0,0,0);return d.getTime();}
 
@@ -30,8 +52,8 @@ function buildSql(sources,mode,start,end){
     let to=mode==="live"?"now()":isoSql(end);
     return sources.map(s=>{
         let col=quoteIdent(s.column),table=quoteIdent(s.table),filter=" WHERE time >= "+from+" AND time <= "+to+" AND "+col+" IS NOT NULL";
-        let select="SELECT '"+s.id+"' AS source, ";
-        if(mode==="history")return select+"DATE_BIN(INTERVAL '1 minute', time) AS sample_time, AVG("+col+") AS value FROM "+table+filter+" GROUP BY 1,2";
+        let select="SELECT '"+s.id+"' AS \"source\", ";
+        if(mode==="history")return select+"DATE_BIN(INTERVAL '1 minute', time) AS sample_time, AVG("+col+") AS value FROM "+table+filter+" GROUP BY DATE_BIN(INTERVAL '1 minute', time)";
         if(mode==="energy")return select+"MAX(time) AS sample_time, MAX("+col+") AS value FROM "+table+filter;
         return select+"MAX(time) AS sample_time, AVG("+col+") AS value FROM "+table+filter;
     }).join(" UNION ALL ");

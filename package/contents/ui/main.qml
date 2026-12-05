@@ -128,6 +128,8 @@ PlasmoidItem {
         PC.Label {
             Layout.fillWidth: true
             font.pointSize: 9
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 3
             elide: Text.ElideRight
             text: !source.configured ? i18n("Right-click → Configure Solar Monitor") :
                 source.configError ? source.configError :

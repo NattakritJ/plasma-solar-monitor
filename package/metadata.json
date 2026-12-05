@@ -6,7 +6,7 @@
     "Description": "Live solar, house load and grid power from InfluxDB 3",
     "Icon": "weather-clear",
     "Category": "System Information",
-    "Version": "0.1.0",
+    "Version": "0.1.1",
     "Website": "https://github.com/NattakritJ/plasma-solar-monitor",
     "Authors": [
       {
